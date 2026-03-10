@@ -1,0 +1,6 @@
+# Generated binary assets
+images/
+*.jpg
+*.jpeg
+*.png
+*.pdf
