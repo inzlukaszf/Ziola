@@ -2,6 +2,8 @@ import os, re, textwrap, json, time
 from urllib.parse import quote
 import requests
 
+WIKIPEDIA_FALLBACK_IMAGE = "https://upload.wikimedia.org/wikipedia/commons/6/63/Wikipedia-logo.png"
+
 AXES = {
 "Oś goryczkowo-trawienna": [
 ("Bylica piołun", "Artemisia absinthium", "Artemisia_absinthium", "goryczkowe, żółciopędne"),
@@ -203,6 +205,99 @@ def wiki_summary(title):
     return r.json()
 
 
+def wiki_page_image(title):
+    api = "https://en.wikipedia.org/w/api.php"
+    params = {
+        "action": "query",
+        "prop": "pageimages",
+        "piprop": "original|thumbnail",
+        "pithumbsize": 1200,
+        "titles": title,
+        "format": "json",
+    }
+    r = session.get(api, params=params, timeout=30)
+    if r.status_code != 200:
+        return None
+    pages = r.json().get("query", {}).get("pages", {})
+    for _, p in pages.items():
+        if p.get("original", {}).get("source"):
+            return p["original"]["source"]
+        if p.get("thumbnail", {}).get("source"):
+            return p["thumbnail"]["source"]
+    return None
+
+
+def profile_for_herb(property_label, axis):
+    p = property_label.lower()
+    detailed = property_label
+    dose = "Napar: 1–2 g surowca na 200 ml, 2–3 razy dziennie; nalewka 1:5 (45–60% etanolu): 1–2 ml, 1–3 razy dziennie."
+    warn = "Rozpoczynać od małych dawek; obserwować reakcje alergiczne i dolegliwości żołądkowo-jelitowe."
+    contra = "Ciąża, laktacja, wiek pediatryczny oraz choroby przewlekłe wymagają konsultacji lekarskiej."
+    inter = "Unikać łączenia wielu surowców o identycznie silnym działaniu; przy politerapii zwiększać dawkę stopniowo."
+    syn = "Łączyć z surowcami osłaniającymi i poprawiającymi tolerancję przewodu pokarmowego."
+
+    if any(k in p for k in ["uspokaj", "nasenne", "anksjolityczne", "nastroju"]):
+        detailed = f"{property_label}; redukcja napięcia nerwowego i poprawa jakości snu"
+        warn = "Może nasilać senność; nie łączyć przed prowadzeniem pojazdów z innymi silnie uspokajającymi surowcami."
+        contra = "Ostrożnie przy niedociśnieniu, depresji leczonej farmakologicznie i w ciąży."
+        inter = "Możliwa addycja ziołowych efektów sedatywnych (np. kozłek, chmiel, melisa)."
+        syn = "Dobrze łączy się z melisą, lipą i lawendą w mieszankach wieczornych."
+    elif any(k in p for k in ["żół", "wątrob", "hepatoprotek", "goryczk"]):
+        detailed = f"{property_label}; wsparcie wydzielania soków trawiennych i pracy wątroby"
+        dose = "Przed posiłkiem: napar 1–2 g lub nalewka 0,5–1,5 ml 2–3 razy dziennie przez 2–4 tygodnie."
+        warn = "Gorycze mogą podrażniać śluzówkę żołądka przy nadwrażliwości i refluksie."
+        contra = "Niedrożność dróg żółciowych, aktywna choroba wrzodowa, ostre zapalenie wątroby."
+        inter = "Nasilenie efektu z innymi żółciopędnymi i goryczowymi surowcami."
+        syn = "Łączyć z karczochem, mniszkiem i miętą dla pełniejszego efektu trawiennego."
+    elif any(k in p for k in ["wykrztuś", "oddech", "inhal", "balsamicz", "antyseptyczne"]):
+        detailed = f"{property_label}; ułatwienie odkrztuszania i wsparcie dróg oddechowych"
+        dose = "Napar 2–3 razy dziennie lub inhalacja 5–10 minut 1–2 razy dziennie (olejki eteryczne silnie rozcieńczać)."
+        warn = "Olejki eteryczne mogą drażnić skórę i błony śluzowe; nie stosować nierozcieńczonych."
+        contra = "Astma z nadreaktywnością oskrzeli, małe dzieci (szczególnie silne olejki), ciąża – ostrożnie."
+        inter = "Możliwe nasilenie podrażnienia przy łączeniu wielu surowców bogatych w olejki eteryczne."
+        syn = "Synergia z tymiankiem, podbiałem i prawoślazem (działanie osłaniające + wykrztuśne)."
+    elif any(k in p for k in ["moczopęd", "drenaż", "detoksyk", "oczyszcz"]):
+        detailed = f"{property_label}; zwiększenie diurezy i wspieranie eliminacji metabolitów"
+        dose = "Napar 2–4 g surowca 2 razy dziennie; w trakcie kuracji zwiększyć podaż wody."
+        warn = "Przy dłuższym stosowaniu monitorować nawodnienie i gospodarkę elektrolitową."
+        contra = "Niewydolność nerek/serca wymagająca kontroli płynów, obrzęki o niejasnej etiologii."
+        inter = "Addycja efektu diuretycznego przy łączeniu wielu ziół moczopędnych."
+        syn = "Łączyć z brzozą, pokrzywą i nawłocią dla łagodnego efektu drenującego."
+    elif any(k in p for k in ["przeciwzapal", "gojące", "powlek", "osłaniające"]):
+        detailed = f"{property_label}; łagodzenie stanu zapalnego i ochrona błon śluzowych"
+        inter = "Dobre uzupełnienie ziół drażniących przewód pokarmowy (gorycze, przyprawy)."
+        syn = "Synergia z prawoślazem, ślazem i lukrecją w mieszankach osłonowych."
+    elif any(k in p for k in ["adaptogen", "toniz", "witalno", "stymul", "poznawcze"]):
+        detailed = f"{property_label}; poprawa odporności na stres i wydolności psychofizycznej"
+        dose = "Rano i w południe: nalewka 1–2 ml lub standaryzowany ekstrakt wg etykiety, zwykle przez 6–12 tygodni."
+        warn = "Unikać stosowania późnym wieczorem przy surowcach pobudzających."
+        contra = "Nadciśnienie, bezsenność, choroby autoimmunologiczne i terapia psychiatryczna wymagają kontroli specjalisty."
+        inter = "Możliwa addycja efektu pobudzającego z kofeiną i stymulantami roślinnymi."
+        syn = "Łączyć adaptogen bazowy (np. różeniec) z surowcem uspokajającym (np. melisa) dla lepszej tolerancji."
+
+    if "aromatyczno-korzenna" in axis.lower():
+        detailed = f"{detailed}; dodatkowo poprawa komfortu trawiennego dzięki olejkom eterycznym"
+
+    return {
+        "property": detailed,
+        "dose": dose,
+        "warn": warn,
+        "contra": contra,
+        "inter": inter,
+        "syn": syn,
+    }
+
+
+def ext_from_url(url):
+    m = re.search(r"\.([a-zA-Z0-9]+)(?:\?|$)", url)
+    if not m:
+        return ".jpg"
+    ext = "." + m.group(1).lower()
+    if ext in {".jpeg", ".jpg", ".png", ".webp"}:
+        return ".jpg" if ext == ".jpeg" else ext
+    return ".jpg"
+
+
 def commons_license(file_title):
     api = "https://commons.wikimedia.org/w/api.php"
     params = {
@@ -239,30 +334,46 @@ for axis, herbs in AXES.items():
             "latin": latin,
             "wiki": wiki,
             "property": prop,
-            "dose": "Nalewka 1:5 (45–60% etanolu): zwykle 1–2 ml, 1–3 razy dziennie po posiłku lub według fitoterapeuty.",
-            "warn": "Nie stosować przewlekle bez przerw; monitorować tolerancję żołądkową i reakcje alergiczne.",
-            "contra": "Ciąża, laktacja, wiek pediatryczny oraz choroby przewlekłe wymagają konsultacji lekarskiej.",
-            "inter": "Może nasilać działanie ziół o podobnym profilu; ostrożnie łączyć z silnymi surowcami alkaloidowymi.",
-            "syn": "Dobrze łączy się w nalewkach ziołowych z surowcami o komplementarnym działaniu w obrębie tej osi.",
+            "dose": "",
+            "warn": "",
+            "contra": "",
+            "inter": "",
+            "syn": "",
             "img": None,
             "license": "brak danych",
             "source": f"https://en.wikipedia.org/wiki/{wiki}",
             "commons": ""
         }
+        rec.update(profile_for_herb(prop, axis))
         summary = wiki_summary(wiki)
-        if summary and summary.get("thumbnail", {}).get("source"):
-            thumb = summary["thumbnail"]["source"]
-            ext = ".jpg"
-            if ".png" in thumb.lower():
-                ext = ".png"
-            fname = slugify(pl) + ext
-            path = os.path.join("images", fname)
+        image_url = None
+        if summary:
+            image_url = summary.get("originalimage", {}).get("source") or summary.get("thumbnail", {}).get("source")
+        if not image_url:
+            image_url = wiki_page_image(wiki)
+        if not image_url:
+            image_url = WIKIPEDIA_FALLBACK_IMAGE
+
+        ext = ext_from_url(image_url)
+        fname = slugify(pl) + ext
+        path = os.path.join("images", fname)
+        try:
+            img = session.get(image_url, timeout=60)
+            if img.status_code == 200:
+                with open(path, "wb") as f:
+                    f.write(img.content)
+                rec["img"] = path
+        except Exception:
+            pass
+
+        if not rec["img"]:
+            fallback_path = os.path.join("images", slugify(pl) + ".png")
             try:
-                img = session.get(thumb, timeout=60)
+                img = session.get(WIKIPEDIA_FALLBACK_IMAGE, timeout=60)
                 if img.status_code == 200:
-                    with open(path, "wb") as f:
+                    with open(fallback_path, "wb") as f:
                         f.write(img.content)
-                    rec["img"] = path
+                    rec["img"] = fallback_path
             except Exception:
                 pass
         # license metadata
