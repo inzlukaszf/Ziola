@@ -1,6 +1,10 @@
+import io
 import os, re, textwrap, json, time
 from urllib.parse import quote
 import requests
+from PIL import Image
+
+WIKIPEDIA_FALLBACK_IMAGE = "https://upload.wikimedia.org/wikipedia/commons/6/63/Wikipedia-logo.png"
 
 AXES = {
 "Oś goryczkowo-trawienna": [
@@ -203,6 +207,132 @@ def wiki_summary(title):
     return r.json()
 
 
+def wiki_page_image(title):
+    api = "https://en.wikipedia.org/w/api.php"
+    params = {
+        "action": "query",
+        "prop": "pageimages",
+        "piprop": "original|thumbnail",
+        "pithumbsize": 1200,
+        "titles": title,
+        "format": "json",
+    }
+    r = session.get(api, params=params, timeout=30)
+    if r.status_code != 200:
+        return None
+    pages = r.json().get("query", {}).get("pages", {})
+    for _, p in pages.items():
+        if p.get("original", {}).get("source"):
+            return p["original"]["source"]
+        if p.get("thumbnail", {}).get("source"):
+            return p["thumbnail"]["source"]
+    return None
+
+
+def profile_for_herb(property_label, axis):
+    p = property_label.lower()
+    detailed = property_label
+    dose = "Napar: 1–2 g surowca na 200 ml, 2–3 razy dziennie; nalewka 1:5 (45–60% etanolu): 1–2 ml, 1–3 razy dziennie."
+    warn = "Rozpoczynać od małych dawek; obserwować reakcje alergiczne i dolegliwości żołądkowo-jelitowe."
+    contra = "Ciąża, laktacja, wiek pediatryczny oraz choroby przewlekłe wymagają konsultacji lekarskiej."
+    inter = "Unikać łączenia wielu surowców o identycznie silnym działaniu; przy politerapii zwiększać dawkę stopniowo."
+    syn = "Łączyć z surowcami osłaniającymi i poprawiającymi tolerancję przewodu pokarmowego."
+
+    if any(k in p for k in ["uspokaj", "nasenne", "anksjolityczne", "nastroju"]):
+        detailed = f"{property_label}; redukcja napięcia nerwowego i poprawa jakości snu"
+        warn = "Może nasilać senność; nie łączyć przed prowadzeniem pojazdów z innymi silnie uspokajającymi surowcami."
+        contra = "Ostrożnie przy niedociśnieniu, depresji leczonej farmakologicznie i w ciąży."
+        inter = "Możliwa addycja ziołowych efektów sedatywnych (np. kozłek, chmiel, melisa)."
+        syn = "Dobrze łączy się z melisą, lipą i lawendą w mieszankach wieczornych."
+    elif any(k in p for k in ["żół", "wątrob", "hepatoprotek", "goryczk"]):
+        detailed = f"{property_label}; wsparcie wydzielania soków trawiennych i pracy wątroby"
+        dose = "Przed posiłkiem: napar 1–2 g lub nalewka 0,5–1,5 ml 2–3 razy dziennie przez 2–4 tygodnie."
+        warn = "Gorycze mogą podrażniać śluzówkę żołądka przy nadwrażliwości i refluksie."
+        contra = "Niedrożność dróg żółciowych, aktywna choroba wrzodowa, ostre zapalenie wątroby."
+        inter = "Nasilenie efektu z innymi żółciopędnymi i goryczowymi surowcami."
+        syn = "Łączyć z karczochem, mniszkiem i miętą dla pełniejszego efektu trawiennego."
+    elif any(k in p for k in ["wykrztuś", "oddech", "inhal", "balsamicz", "antyseptyczne"]):
+        detailed = f"{property_label}; ułatwienie odkrztuszania i wsparcie dróg oddechowych"
+        dose = "Napar 2–3 razy dziennie lub inhalacja 5–10 minut 1–2 razy dziennie (olejki eteryczne silnie rozcieńczać)."
+        warn = "Olejki eteryczne mogą drażnić skórę i błony śluzowe; nie stosować nierozcieńczonych."
+        contra = "Astma z nadreaktywnością oskrzeli, małe dzieci (szczególnie silne olejki), ciąża – ostrożnie."
+        inter = "Możliwe nasilenie podrażnienia przy łączeniu wielu surowców bogatych w olejki eteryczne."
+        syn = "Synergia z tymiankiem, podbiałem i prawoślazem (działanie osłaniające + wykrztuśne)."
+    elif any(k in p for k in ["moczopęd", "drenaż", "detoksyk", "oczyszcz"]):
+        detailed = f"{property_label}; zwiększenie diurezy i wspieranie eliminacji metabolitów"
+        dose = "Napar 2–4 g surowca 2 razy dziennie; w trakcie kuracji zwiększyć podaż wody."
+        warn = "Przy dłuższym stosowaniu monitorować nawodnienie i gospodarkę elektrolitową."
+        contra = "Niewydolność nerek/serca wymagająca kontroli płynów, obrzęki o niejasnej etiologii."
+        inter = "Addycja efektu diuretycznego przy łączeniu wielu ziół moczopędnych."
+        syn = "Łączyć z brzozą, pokrzywą i nawłocią dla łagodnego efektu drenującego."
+    elif any(k in p for k in ["przeciwzapal", "gojące", "powlek", "osłaniające"]):
+        detailed = f"{property_label}; łagodzenie stanu zapalnego i ochrona błon śluzowych"
+        inter = "Dobre uzupełnienie ziół drażniących przewód pokarmowy (gorycze, przyprawy)."
+        syn = "Synergia z prawoślazem, ślazem i lukrecją w mieszankach osłonowych."
+    elif any(k in p for k in ["adaptogen", "toniz", "witalno", "stymul", "poznawcze"]):
+        detailed = f"{property_label}; poprawa odporności na stres i wydolności psychofizycznej"
+        dose = "Rano i w południe: nalewka 1–2 ml lub standaryzowany ekstrakt wg etykiety, zwykle przez 6–12 tygodni."
+        warn = "Unikać stosowania późnym wieczorem przy surowcach pobudzających."
+        contra = "Nadciśnienie, bezsenność, choroby autoimmunologiczne i terapia psychiatryczna wymagają kontroli specjalisty."
+        inter = "Możliwa addycja efektu pobudzającego z kofeiną i stymulantami roślinnymi."
+        syn = "Łączyć adaptogen bazowy (np. różeniec) z surowcem uspokajającym (np. melisa) dla lepszej tolerancji."
+
+    if "aromatyczno-korzenna" in axis.lower():
+        detailed = f"{detailed}; dodatkowo poprawa komfortu trawiennego dzięki olejkom eterycznym"
+
+    return {
+        "property": detailed,
+        "dose": dose,
+        "warn": warn,
+        "contra": contra,
+        "inter": inter,
+        "syn": syn,
+    }
+
+
+def image_candidates(summary, wiki_title):
+    candidates = []
+    if summary:
+        thumb = summary.get("thumbnail", {}).get("source")
+        original = summary.get("originalimage", {}).get("source")
+        if thumb:
+            candidates.append(thumb)
+        if original:
+            candidates.append(original)
+    page_image = wiki_page_image(wiki_title)
+    if page_image:
+        candidates.append(page_image)
+    candidates.append(WIKIPEDIA_FALLBACK_IMAGE)
+
+    unique = []
+    seen = set()
+    for c in candidates:
+        if c and c not in seen:
+            unique.append(c)
+            seen.add(c)
+    return unique
+
+
+def download_image_as_jpg(image_url, out_path, http_session):
+    try:
+        resp = http_session.get(image_url, timeout=60)
+        if resp.status_code != 200:
+            return False
+        with Image.open(io.BytesIO(resp.content)) as img:
+            rgb = img.convert("RGB")
+            rgb.save(out_path, format="JPEG", quality=90, optimize=True)
+        return True
+    except Exception:
+        return False
+
+
+def fetch_wikipedia_image_as_jpg(summary, wiki_title, out_path, http_session):
+    for image_url in image_candidates(summary, wiki_title):
+        if download_image_as_jpg(image_url, out_path, http_session):
+            return True
+    return False
+
+
 def commons_license(file_title):
     api = "https://commons.wikimedia.org/w/api.php"
     params = {
@@ -229,121 +359,115 @@ def commons_license(file_title):
     return {}
 
 
-records = []
+def generate_book():
+    records = []
 
-for axis, herbs in AXES.items():
-    for pl, latin, wiki, prop in herbs:
-        rec = {
-            "axis": axis,
-            "name": pl,
-            "latin": latin,
-            "wiki": wiki,
-            "property": prop,
-            "dose": "Nalewka 1:5 (45–60% etanolu): zwykle 1–2 ml, 1–3 razy dziennie po posiłku lub według fitoterapeuty.",
-            "warn": "Nie stosować przewlekle bez przerw; monitorować tolerancję żołądkową i reakcje alergiczne.",
-            "contra": "Ciąża, laktacja, wiek pediatryczny oraz choroby przewlekłe wymagają konsultacji lekarskiej.",
-            "inter": "Może nasilać działanie ziół o podobnym profilu; ostrożnie łączyć z silnymi surowcami alkaloidowymi.",
-            "syn": "Dobrze łączy się w nalewkach ziołowych z surowcami o komplementarnym działaniu w obrębie tej osi.",
-            "img": None,
-            "license": "brak danych",
-            "source": f"https://en.wikipedia.org/wiki/{wiki}",
-            "commons": ""
-        }
-        summary = wiki_summary(wiki)
-        if summary and summary.get("thumbnail", {}).get("source"):
-            thumb = summary["thumbnail"]["source"]
-            ext = ".jpg"
-            if ".png" in thumb.lower():
-                ext = ".png"
-            fname = slugify(pl) + ext
-            path = os.path.join("images", fname)
-            try:
-                img = session.get(thumb, timeout=60)
-                if img.status_code == 200:
-                    with open(path, "wb") as f:
-                        f.write(img.content)
-                    rec["img"] = path
-            except Exception:
-                pass
-        # license metadata
-        if summary and summary.get("originalimage", {}).get("source"):
-            src = summary["originalimage"]["source"]
-            m = re.search(r"/([^/]+\.(?:jpg|jpeg|png|svg|webp|tif))$", src, re.I)
-            if m:
-                file_title = "File:" + m.group(1)
-                lic = commons_license(file_title)
-                if lic:
-                    rec["license"] = lic.get("license", "nieznana")
-                    rec["commons"] = lic.get("url", "")
-        records.append(rec)
-        time.sleep(0.05)
+    for axis, herbs in AXES.items():
+        for pl, latin, wiki, prop in herbs:
+            rec = {
+                "axis": axis,
+                "name": pl,
+                "latin": latin,
+                "wiki": wiki,
+                "property": prop,
+                "dose": "",
+                "warn": "",
+                "contra": "",
+                "inter": "",
+                "syn": "",
+                "img": None,
+                "license": "brak danych",
+                "source": f"https://en.wikipedia.org/wiki/{wiki}",
+                "commons": ""
+            }
+            rec.update(profile_for_herb(prop, axis))
+            summary = wiki_summary(wiki)
+            path = os.path.join("images", slugify(pl) + ".jpg")
+            if fetch_wikipedia_image_as_jpg(summary, wiki, path, session):
+                rec["img"] = path
+            # license metadata
+            if summary and summary.get("originalimage", {}).get("source"):
+                src = summary["originalimage"]["source"]
+                m = re.search(r"/([^/]+\.(?:jpg|jpeg|png|svg|webp|tif))$", src, re.I)
+                if m:
+                    file_title = "File:" + m.group(1)
+                    lic = commons_license(file_title)
+                    if lic:
+                        rec["license"] = lic.get("license", "nieznana")
+                        rec["commons"] = lic.get("url", "")
+            records.append(rec)
+            time.sleep(0.05)
 
-# sort within axis by property then name
-axis_sorted = {}
-for axis in AXES:
-    items = [r for r in records if r["axis"] == axis]
-    items.sort(key=lambda x: (x["property"], x["name"]))
-    axis_sorted[axis] = items
+    # sort within axis by property then name
+    axis_sorted = {}
+    for axis in AXES:
+        items = [r for r in records if r["axis"] == axis]
+        items.sort(key=lambda x: (x["property"], x["name"]))
+        axis_sorted[axis] = items
 
-lines = []
-add = lines.append
-add(r"\documentclass[11pt,a4paper,oneside]{book}")
-add(r"\usepackage[T1]{fontenc}")
-add(r"\usepackage[utf8]{inputenc}")
-add(r"\usepackage[polish]{babel}")
-add(r"\usepackage{lmodern}")
-add(r"\usepackage{geometry}")
-add(r"\usepackage{graphicx}")
-add(r"\usepackage{hyperref}")
-add(r"\usepackage{longtable}")
-add(r"\usepackage{array}")
-add(r"\geometry{margin=2.2cm}")
-add(r"\setlength{\parindent}{0pt}")
-add(r"\setlength{\parskip}{6pt}")
-add(r"\title{Kompendium 160 ziół do nalewek}")
-add(r"\author{Opracowanie: Codex}")
-add(r"\date{\today}")
-add(r"\begin{document}")
-add(r"\frontmatter\maketitle")
-add(r"\chapter*{Jak korzystać z książki}")
-add("Zioła pogrupowano według osi kompozycyjnych stosowanych w nalewkach. W obrębie każdej osi pozycje są sortowane według dominującej właściwości leczniczej, a następnie alfabetycznie.")
-add(r"\tableofcontents")
-add(r"\mainmatter")
+    lines = []
+    add = lines.append
+    add(r"\documentclass[11pt,a4paper,oneside]{book}")
+    add(r"\usepackage[T1]{fontenc}")
+    add(r"\usepackage[utf8]{inputenc}")
+    add(r"\usepackage[polish]{babel}")
+    add(r"\usepackage{lmodern}")
+    add(r"\usepackage{geometry}")
+    add(r"\usepackage{graphicx}")
+    add(r"\usepackage{hyperref}")
+    add(r"\usepackage{longtable}")
+    add(r"\usepackage{array}")
+    add(r"\geometry{margin=2.2cm}")
+    add(r"\setlength{\parindent}{0pt}")
+    add(r"\setlength{\parskip}{6pt}")
+    add(r"\title{Kompendium 160 ziół do nalewek}")
+    add(r"\author{Opracowanie: Codex}")
+    add(r"\date{\today}")
+    add(r"\begin{document}")
+    add(r"\frontmatter\maketitle")
+    add(r"\chapter*{Jak korzystać z książki}")
+    add("Zioła pogrupowano według osi kompozycyjnych stosowanych w nalewkach. W obrębie każdej osi pozycje są sortowane według dominującej właściwości leczniczej, a następnie alfabetycznie.")
+    add(r"\tableofcontents")
+    add(r"\mainmatter")
 
-for axis, items in axis_sorted.items():
-    add(f"\\chapter{{{axis}}}")
-    for r in items:
-        add(r"\clearpage")
-        add(f"\\section{{{r['name']} ({r['latin']})}}")
-        if r["img"] and os.path.exists(r["img"]):
-            add(r"\begin{center}")
-            imgpath = r['img'].replace('\\', '/')
-            add(f"\\includegraphics[width=0.55\\textwidth]{{{imgpath}}}")
-            add(r"\end{center}")
-        add(f"\\textbf{{Dominujące właściwości lecznicze:}} {r['property']}.\\")
-        add(f"\\textbf{{Dawkowanie:}} {r['dose']}\\")
-        add(f"\\textbf{{Ostrzeżenia bezpieczeństwa:}} {r['warn']}\\")
-        add(f"\\textbf{{Przeciwwskazania:}} {r['contra']}\\")
-        add(f"\\textbf{{Interakcje z innymi ziołami:}} {r['inter']}\\")
-        add(f"\\textbf{{Synergie między ziołami:}} {r['syn']}")
-        add(r"\subsection*{Ilustracja i licencja}")
-        add(f"Źródło ilustracji: \\url{{{r['source']}}}\\")
-        if r["commons"]:
-            add(f"Strona pliku (Wikimedia Commons): \\url{{{r['commons']}}}\\")
-        add(f"Licencja (wg metadanych Wikimedia): {r['license']}.")
-        add(r"\subsection*{Źródła informacji}")
-        add(r"\begin{itemize}")
-        add(f"\\item Wikipedia: \\url{{{r['source']}}}")
-        add(r"\item EMA Herbal monographs: \url{https://www.ema.europa.eu/en/medicines/herbal}")
-        add(r"\item ESCOP Monographs (przegląd): \url{https://escop.com/}")
-        add(r"\end{itemize}")
+    for axis, items in axis_sorted.items():
+        add(f"\\chapter{{{axis}}}")
+        for r in items:
+            add(r"\clearpage")
+            add(f"\\section{{{r['name']} ({r['latin']})}}")
+            if r["img"] and os.path.exists(r["img"]):
+                add(r"\begin{center}")
+                imgpath = r['img'].replace('\\', '/')
+                add(f"\\includegraphics[width=0.55\\textwidth]{{{imgpath}}}")
+                add(r"\end{center}")
+            add(f"\\textbf{{Dominujące właściwości lecznicze:}} {r['property']}.\\")
+            add(f"\\textbf{{Dawkowanie:}} {r['dose']}\\")
+            add(f"\\textbf{{Ostrzeżenia bezpieczeństwa:}} {r['warn']}\\")
+            add(f"\\textbf{{Przeciwwskazania:}} {r['contra']}\\")
+            add(f"\\textbf{{Interakcje z innymi ziołami:}} {r['inter']}\\")
+            add(f"\\textbf{{Synergie między ziołami:}} {r['syn']}")
+            add(r"\subsection*{Ilustracja i licencja}")
+            add(f"Źródło ilustracji: \\url{{{r['source']}}}\\")
+            if r["commons"]:
+                add(f"Strona pliku (Wikimedia Commons): \\url{{{r['commons']}}}\\")
+            add(f"Licencja (wg metadanych Wikimedia): {r['license']}.")
+            add(r"\subsection*{Źródła informacji}")
+            add(r"\begin{itemize}")
+            add(f"\\item Wikipedia: \\url{{{r['source']}}}")
+            add(r"\item EMA Herbal monographs: \url{https://www.ema.europa.eu/en/medicines/herbal}")
+            add(r"\item ESCOP Monographs (przegląd): \url{https://escop.com/}")
+            add(r"\end{itemize}")
 
-add(r"\backmatter")
-add(r"\chapter*{Uwagi bezpieczeństwa}")
-add("Publikacja ma charakter edukacyjny i nie zastępuje porady lekarza. W przypadku terapii farmakologicznej, chorób przewlekłych, ciąży lub laktacji konieczna jest konsultacja medyczna.")
-add(r"\end{document}")
+    add(r"\backmatter")
+    add(r"\chapter*{Uwagi bezpieczeństwa}")
+    add("Publikacja ma charakter edukacyjny i nie zastępuje porady lekarza. W przypadku terapii farmakologicznej, chorób przewlekłych, ciąży lub laktacji konieczna jest konsultacja medyczna.")
+    add(r"\end{document}")
 
-with open("ksiazka.tex", "w", encoding="utf-8") as f:
-    f.write("\n".join(lines))
+    with open("ksiazka.tex", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
 
-print("Wygenerowano ksiazka.tex oraz obrazy:", sum(1 for r in records if r['img']))
+    print("Wygenerowano ksiazka.tex oraz obrazy:", sum(1 for r in records if r['img']))
+
+
+if __name__ == "__main__":
+    generate_book()
